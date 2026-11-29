@@ -111,6 +111,22 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual((month['サービス料金']['rows'], month['サービス料金']['合計 (JPY)']), (2, '-538'))
         self.assertTrue(offline.import_file(self.db, self.write('tx.csv', data))['reused'])
 
+    def test_real_world_header_variants(self):
+        # Returns downloads arrive in Shift_JIS with ISO timestamps; reimbursements
+        # use lowercase sku/fnsku plus extra quantity columns and can be negative.
+        returns = ('"返品日","注文番号","出品者SKU","ASIN","FNSKU","商品名","数量","FC","商品の状態","理由","lpn","お客様のコメント"\n'
+                   '"2026-11-27T13:34:52+09:00","111-0000000-0000005","SAMPLE-SKU-0001","B0EXAMPLE1","X000EXAMPL",'
+                   '"サンプル","1","HND3","欠陥品・不良品","欠陥品・不良品","LPN0001",\n').encode('cp932')
+        reimb = ('"承認日","返金 ID","ケース ID","Amazon注文番号","理由","sku","fnsku","ASIN","商品名","コンディション","通貨単位",'
+                 '"商品あたりの返金額","合計返金額","数量","quantity-reimbursed-inventory","quantity-reimbursed-total"\n'
+                 '"2026-11-22T21:55:19+09:00","1",,"","出荷時の商品破損","SAMPLE-SKU-0001","X000EXAMPL","B0EXAMPLE1","サンプル","新品","JPY","13000.00","13000.00","1",,"1"\n'
+                 '"2026-11-19T22:34:11+09:00","2",,,"Payment_Retraction","SAMPLE-SKU-0001","X000EXAMPL","B0EXAMPLE1","サンプル","新品","JPY","-10095.00","-10095.00","-1",,"-1"\n').encode()
+        self.assertEqual(offline.import_file(self.db, self.write('r.csv', returns))['kind'], 'returns')
+        self.assertEqual(offline.import_file(self.db, self.write('m.csv', reimb))['rows'], 2)
+        s = offline.summary(self.db)
+        self.assertEqual(s['returns_by_month']['2026-11']['reasons'], {'欠陥品・不良品': 1})
+        self.assertEqual(s['reimbursements_by_month']['2026-11']['amount_jpy'], '2905.00')
+
     def test_amount_parser(self):
         self.assertEqual(str(offline.amount('"-1,234"'.strip('"'))), '-1234')
         self.assertIsNone(offline.amount(''))
