@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No network access at all: files never leave this browser. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Amazon売上・手数料 月別集計(ブラウザだけで完結)</title>
+<style>
+  :root { --bg:#f7f6f3; --card:#fff; --ink:#1f2328; --muted:#6b6f76; --line:#e4e2dd; --accent:#c96442; --good:#1a7f37; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1c1c1e; --card:#26262a; --ink:#ececec; --muted:#a0a0a8; --line:#3a3a40; --accent:#e0896a; --good:#4ac26b; --bad:#ff7b72; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  h2 { font-size:17px; margin:28px 0 10px; }
+  p.lead { color:var(--muted); margin:0 0 18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:14px; }
+  .safe { display:flex; gap:10px; align-items:flex-start; font-size:14px; }
+  .safe b { color:var(--good); }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:28px 16px; text-align:center; cursor:pointer; background:var(--card); transition:border-color .15s; }
+  #drop.over { border-color:var(--accent); }
+  #drop strong { display:block; font-size:16px; margin-bottom:4px; }
+  #drop span { color:var(--muted); font-size:13px; }
+  button.pick { margin-top:12px; background:var(--accent); color:#fff; border:0; border-radius:8px; padding:10px 18px; font-size:15px; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-size:13px; cursor:pointer; }
+  details { margin-top:10px; font-size:14px; }
+  details summary { cursor:pointer; color:var(--muted); }
+  details li { margin:4px 0; }
+  .files li { margin:2px 0; font-size:14px; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:99px; background:var(--bg); border:1px solid var(--line); margin-right:6px; }
+  .err { color:var(--bad); }
+  .scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  table { border-collapse:collapse; width:100%; font-size:14px; white-space:nowrap; }
+  th, td { padding:7px 10px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  thead th { color:var(--muted); font-weight:600; font-size:12px; }
+  tr.total td { font-weight:700; border-top:2px solid var(--ink); }
+  .neg { color:var(--bad); }
+  .unknown { color:var(--muted); font-style:italic; }
+  .month { font-size:16px; font-weight:700; margin:18px 0 6px; }
+  .note { color:var(--muted); font-size:13px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:6px 0 4px; }
+  .kpi { background:var(--bg); border-radius:10px; padding:10px 12px; }
+  .kpi div { color:var(--muted); font-size:12px; }
+  .kpi b { font-size:18px; }
+  footer { margin-top:40px; color:var(--muted); font-size:12px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Amazon売上・手数料 月別集計</h1>
+  <p class="lead">セラーセントラルからダウンロードしたCSVを入れるだけ。インストール・登録・SP-APIは不要です。</p>
+
+  <div class="card safe">
+    <div>🔒</div>
+    <div><b>ファイルはどこにも送信されません。</b>集計はこのブラウザの中だけで行います。このページは外部との通信をすべて禁止する設定にしてあり、ページを閉じるとデータは消えます。</div>
+  </div>
+
+  <div id="drop" tabindex="0" role="button" aria-label="CSVファイルを選ぶ">
+    <strong>ここにCSVをドラッグ&ドロップ</strong>
+    <span>複数ファイルまとめてOK・同じファイルや期間が重なるファイルを入れても二重に数えません</span><br>
+    <button class="pick" type="button">ファイルを選ぶ</button>
+    <input id="file" type="file" accept=".csv,.txt,.tsv,text/csv" multiple hidden>
+  </div>
+
+  <details>
+    <summary>どのファイルを入れればいい？</summary>
+    <ul>
+      <li><b>トランザクション</b>:ペイメント → トランザクション → ダウンロード(売上・手数料・返金の中心)</li>
+      <li><b>補てん</b>:レポート → フルフィルメント → 補てん</li>
+      <li><b>返品</b>:レポート → フルフィルメント → 返品</li>
+      <li><b>日付範囲レポート</b>・<b>返送/所有権の放棄依頼</b>にも対応</li>
+      <li class="note">メニューの場所はセラーセントラルの変更で変わることがあります。種類はファイルの中身から自動で判別します。</li>
+    </ul>
+  </details>
+
+  <div id="files" class="card" hidden>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <b>読み込んだファイル</b><button class="ghost" id="clear" type="button">すべてクリア</button>
+    </div>
+    <ul class="files" id="fileList"></ul>
+  </div>
+
+  <div id="out"></div>
+
+  <footer>
+    数字はファイルに書かれている金額をそのまま足したものです。読めない金額があった項目は0ではなく「不明」と表示します。返品は商品の動きで、返金が実際に支払われた証明ではありません。会計・税務の判断はご自身の責任でお願いします。<br>
+    オープンソース(MIT):<a href="https://github.com/kobakouzi/jp-spapi-finance">github.com/kobakouzi/jp-spapi-finance</a>
+  </footer>
+</main>
+
+<script>
+"use strict";
+// ---------- pure logic (also used by the Node test) ----------
+const Core = (() => {
+  const SIGNATURES = {
+    transactions: [["日付", "トランザクションステータス", "トランザクションの種類", "注文番号", "合計 (JPY)"]],
+    statement: [["日付/時間", "決済番号", "トランザクションの種類", "注文番号", "SKU", "合計"]],
+    reimbursements: [["承認日", "返金 ID"], ["approval-date", "reimbursement-id"]],
+    returns: [["返品日", "注文番号"], ["return-date", "order-id", "detailed-disposition"]],
+    removals: [["依頼日", "依頼番号"], ["request-date", "order-id", "removal-fee"]],
+  };
+  const LABEL = { transactions: "トランザクション", statement: "日付範囲レポート", reimbursements: "補てん", returns: "返品", removals: "返送/所有権の放棄依頼" };
+  const MONEY = {
+    transactions: ["商品価格合計", "プロモーション割引合計", "Amazon手数料", "その他", "合計 (JPY)"],
+    statement: ["商品売上", "配送料", "プロモーション割引額", "手数料", "FBA 手数料", "トランザクションに関するその他の手数料", "その他", "合計"],
+  };
+  const FIELD = {
+    transactions: { date: ["日付"], type: "トランザクションの種類", status: "トランザクションステータス" },
+    statement: { date: ["日付/時間"], type: "トランザクションの種類", status: "トランザクションのステータス" },
+    reimbursements: { date: ["承認日", "approval-date"], amount: ["合計返金額", "amount-total"], reason: ["理由", "reason"] },
+    returns: { date: ["返品日", "return-date"], reason: ["理由", "reason"] },
+    removals: { date: ["依頼日", "request-date"], amount: ["返送/廃棄手数料", "removal-fee"] },
+  };
+
+  function decode(bytes) {
+    // Seller Central uses UTF-8 (with or without BOM) or Shift_JIS depending on the report.
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^﻿/, ""); }
+    catch (e) { return new TextDecoder("shift_jis").decode(bytes); }
+  }
+
+  function parseCSV(text) {
+    const first = text.split(/\r?\n/, 1)[0] || "";
+    const sep = first.includes("\t") && !first.includes(",") ? "\t" : ",";
+    const rows = []; let row = []; let cell = ""; let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+        else cell += c;
+      } else if (c === '"') quoted = true;
+      else if (c === sep) { row.push(cell); cell = ""; }
+      else if (c === "\n" || c === "\r") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell); rows.push(row); row = []; cell = "";
+      } else cell += c;
+    }
+    if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(r => !(r.length === 1 && r[0] === ""));
+  }
+
+  function detect(rows) {
+    const found = [];
+    for (const [kind, sigs] of Object.entries(SIGNATURES)) {
+      for (let i = 0; i < Math.min(rows.length, 20); i++) {
+        const cells = new Set(rows[i].map(c => c.trim()));
+        if (sigs.some(sig => sig.every(h => cells.has(h)))) { found.push({ kind, header: i }); break; }
+      }
+    }
+    return found.length === 1 ? found[0] : null;
+  }
+
+  function toRecords(rows, headerIndex) {
+    const cols = rows[headerIndex].map(c => c.trim());
+    const out = []; let bad = 0;
+    for (const r of rows.slice(headerIndex + 1)) {
+      if (r.length !== cols.length) { bad++; continue; }
+      const o = {}; cols.forEach((c, i) => { o[c] = r[i]; }); out.push(o);
+    }
+    return { records: out, bad };
+  }
+
+  function day(v) {
+    const m = String(v || "").trim().match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+    return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : null;
+  }
+  // Integer yen (and sen) arithmetic: parse to hundredths to avoid float drift.
+  function cents(v) {
+    const t = String(v ?? "").trim().replace(/[,¥￥\s]/g, "");
+    if (!/^[-+]?\d+(\.\d{1,2})?$/.test(t)) return null;
+    const neg = t.startsWith("-"); const [i, f = ""] = t.replace(/^[-+]/, "").split(".");
+    const n = Number(i) * 100 + Number((f + "00").slice(0, 2));
+    return neg ? -n : n;
+  }
+  const pick = (o, keys) => { for (const k of keys) if (k in o) return o[k]; return undefined; };
+
+  // Rows identical across overlapping files are counted once per occurrence:
+  // keep the largest count of each distinct row seen within any single file.
+  function unique(files) {
+    const best = new Map();
+    for (const recs of files) {
+      const seen = new Map();
+      for (const r of recs) { const k = JSON.stringify(Object.entries(r).sort()); seen.set(k, (seen.get(k) || 0) + 1); }
+      for (const [k, n] of seen) best.set(k, Math.max(best.get(k) || 0, n));
+    }
+    const out = [];
+    for (const [k, n] of best) { const o = Object.fromEntries(JSON.parse(k)); for (let i = 0; i < n; i++) out.push(o); }
+    return out;
+  }
+  const add = (obj, key, v) => { if (obj[key] === null) return; obj[key] = v === null ? null : (obj[key] || 0) + v; };
+
+  function summarize(files) {
+    const byKind = {};
+    for (const f of files) (byKind[f.kind] = byKind[f.kind] || []).push(f.records);
+    const result = { ledger: {}, reimbursements: {}, returns: {}, removals: {}, unparsed: 0, duplicatesSkipped: 0 };
+    const total = Object.values(byKind).flat().reduce((s, r) => s + r.length, 0);
+    let kept = 0;
+    for (const kind of ["transactions", "statement"]) {
+      if (!byKind[kind]) continue;
+      const f = FIELD[kind];
+      for (const r of unique(byKind[kind])) {
+        kept++;
+        const d = day(pick(r, f.date)); if (!d) { result.unparsed++; continue; }
+        const m = d.slice(0, 7);
+        const month = result.ledger[m] = result.ledger[m] || { kind, types: {} };
+        const type = r[f.type] || "(空欄)";
+        const g = month.types[type] = month.types[type] || { rows: 0, statuses: {}, money: {} };
+        g.rows++;
+        const st = r[f.status]; if (st) g.statuses[st] = (g.statuses[st] || 0) + 1;
+        for (const col of MONEY[kind]) if (col in r) add(g.money, col, cents(r[col]));
+      }
+    }
+    for (const kind of ["reimbursements", "returns", "removals"]) {
+      if (!byKind[kind]) continue;
+      const f = FIELD[kind];
+      for (const r of unique(byKind[kind])) {
+        kept++;
+        const d = day(pick(r, f.date)); if (!d) { result.unparsed++; continue; }
+        const m = d.slice(0, 7);
+        const g = result[kind][m] = result[kind][m] || { rows: 0, amount: 0, reasons: {} };
+        g.rows++;
+        if (f.amount) add(g, "amount", cents(pick(r, f.amount)));
+        if (f.reason) { const why = pick(r, f.reason) || "(空欄)"; g.reasons[why] = (g.reasons[why] || 0) + 1; }
+      }
+    }
+    result.duplicatesSkipped = total - kept;
+    return result;
+  }
+
+  function load(name, bytes) {
+    const rows = parseCSV(decode(bytes));
+    const hit = detect(rows);
+    if (!hit) return { name, error: "種類を判別できませんでした(対応していないファイルか、見出しの形式が違います)" };
+    const { records, bad } = toRecords(rows, hit.header);
+    const days = records.map(r => day(pick(r, FIELD[hit.kind].date))).filter(Boolean).sort();
+    return { name, kind: hit.kind, label: LABEL[hit.kind], records, bad, from: days[0], to: days[days.length - 1] };
+  }
+
+  return { decode, parseCSV, detect, load, summarize, cents, MONEY, LABEL };
+})();
+
+// ---------- UI ----------
+if (typeof document !== "undefined") {
+  const loaded = []; const hashes = new Set();
+  const $ = id => document.getElementById(id);
+  const yen = c => c === null || c === undefined ? '<span class="unknown">不明</span>'
+    : `<span class="${c < 0 ? "neg" : ""}">${(c / 100).toLocaleString("ja-JP", { maximumFractionDigits: 2 })}</span>`;
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+  const fmtMonth = m => `${m.slice(0, 4)}年${Number(m.slice(5))}月`;
+
+  async function digest(buf) {
+    const h = await crypto.subtle.digest("SHA-256", buf);
+    return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function addFiles(list) {
+    for (const file of [...list]) {
+      const buf = await file.arrayBuffer();
+      const h = await digest(buf);
+      if (hashes.has(h)) { loaded.push({ name: file.name, skipped: true }); continue; }
+      const res = Core.load(file.name, new Uint8Array(buf));
+      if (!res.error) hashes.add(h);
+      loaded.push(res);
+    }
+    render();
+  }
+
+  function render() {
+    $("files").hidden = loaded.length === 0;
+    $("fileList").innerHTML = loaded.map(f => f.skipped ? `<li><span class="tag">重複</span>${esc(f.name)} は読み込み済みのためスキップ</li>`
+      : f.error ? `<li class="err">⚠️ ${esc(f.name)}:${esc(f.error)}</li>`
+      : `<li><span class="tag">${esc(f.label)}</span>${esc(f.name)}(${f.records.length}行${f.from ? `・${f.from}〜${f.to}` : ""}${f.bad ? `・形式が崩れた${f.bad}行は除外` : ""})</li>`).join("");
+    const ok = loaded.filter(f => f.records);
+    if (!ok.length) { $("out").innerHTML = ""; return; }
+    const s = Core.summarize(ok);
+    let html = "";
+    const months = Object.keys(s.ledger).sort().reverse();
+    if (months.length) {
+      html += `<h2>月別の入金明細(種類ごと)</h2>`;
+      for (const m of months) {
+        const { kind, types } = s.ledger[m];
+        const cols = Core.MONEY[kind];
+        const totalCol = cols[cols.length - 1];
+        const all = Object.values(types);
+        const sum = col => all.reduce((a, g) => (a === null || g.money[col] === null ? null : a + (g.money[col] || 0)), 0);
+        const held = all.reduce((a, g) => a + (g.statuses["留保中"] || 0), 0);
+        const orders = types["注文に対する支払い"] || types["注文"];
+        html += `<div class="card"><div class="month">${fmtMonth(m)}</div><div class="kpis">
+          <div class="kpi"><div>入金合計</div><b>${yen(sum(totalCol))}</b></div>
+          <div class="kpi"><div>注文件数</div><b>${orders ? orders.rows.toLocaleString() : 0}</b></div>
+          <div class="kpi"><div>うち留保中の行</div><b>${held.toLocaleString()}</b></div></div>
+          <p class="note">表は横にスクロールできます。</p><div class="scroll"><table><thead><tr><th>種類</th><th>件数</th>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>`;
+        for (const [type, g] of Object.entries(types).sort((a, b) => b[1].rows - a[1].rows)) {
+          html += `<tr><td>${esc(type)}</td><td>${g.rows}</td>${cols.map(c => `<td>${c in g.money ? yen(g.money[c]) : "-"}</td>`).join("")}</tr>`;
+        }
+        html += `<tr class="total"><td>合計</td><td>${all.reduce((a, g) => a + g.rows, 0)}</td>${cols.map(c => `<td>${yen(sum(c))}</td>`).join("")}</tr></tbody></table></div>`;
+        if (held) html += `<p class="note">「留保中」はまだ支払いが確定していない行です(合計には含めています)。</p>`;
+        html += `</div>`;
+      }
+    }
+    const simple = (title, data, withAmount, withReasons) => {
+      const ms = Object.keys(data).sort().reverse(); if (!ms.length) return "";
+      let h = `<h2>${title}</h2><div class="card"><div class="scroll"><table><thead><tr><th>月</th><th>件数</th>${withAmount ? "<th>金額</th>" : ""}${withReasons ? "<th style='text-align:left'>理由の内訳</th>" : ""}</tr></thead><tbody>`;
+      for (const m of ms) {
+        const g = data[m];
+        const reasons = Object.entries(g.reasons).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${esc(r)} ${n}`).join("、");
+        h += `<tr><td>${fmtMonth(m)}</td><td>${g.rows}</td>${withAmount ? `<td>${yen(g.amount)}</td>` : ""}${withReasons ? `<td style="text-align:left;white-space:normal;min-width:220px">${reasons}</td>` : ""}</tr>`;
+      }
+      return h + `</tbody></table></div></div>`;
+    };
+    html += simple("補てん(月別)", s.reimbursements, true, true);
+    html += simple("返品(月別)", s.returns, false, true);
+    html += simple("返送・廃棄手数料(月別)", s.removals, true, false);
+    if (s.duplicatesSkipped) html += `<p class="note">期間が重なるファイルで重複していた ${s.duplicatesSkipped} 行は1回だけ数えました。</p>`;
+    if (s.unparsed) html += `<p class="note err">日付が読めなかった ${s.unparsed} 行は集計から除外しました。</p>`;
+    $("out").innerHTML = html;
+  }
+
+  const drop = $("drop"), input = $("file");
+  drop.addEventListener("click", () => input.click());
+  drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") input.click(); });
+  input.addEventListener("change", () => { addFiles(input.files); input.value = ""; });
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", e => addFiles(e.dataTransfer.files));
+  $("clear").addEventListener("click", () => { loaded.length = 0; hashes.clear(); render(); });
+} else if (typeof module !== "undefined") {
+  module.exports = Core;
+}
+</script>
+</body>
+</html>
