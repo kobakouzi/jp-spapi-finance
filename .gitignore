@@ -1,0 +1,8 @@
+.env
+target.json
+.spapi_finance/
+logs/
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
