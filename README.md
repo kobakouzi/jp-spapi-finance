@@ -7,7 +7,8 @@
 
 ## できること
 
-- **Finances API v2024-06-19** の取引(売上・手数料・返金・補てん)を期間または注文番号で取得し、SQLite に保存
+- **SP-API 登録なしでも使える CSV モード**:セラーセントラルから手でダウンロードしたレポート(ペイメントの日付範囲レポート、補てん、返品、返送など)を読み込み、月別に集計。通信は一切なし
+- **API モード**:**Finances API v2024-06-19** の取引(売上・手数料・返金・補てん)を期間または注文番号で取得し、SQLite に保存
 - **FBA レポート**(注文・返品・補てん・返送依頼・返送出荷・在庫台帳)を作成・取得・取り込み。日本語 CSV / 英語 TSV の両方に対応
 - 取引とレポートを**突き合わせ(reconcile)**。レポートは裏付け扱いで、売上に二重加算しない
 - **週次バッチ**:完了した週(JST 月曜0時〜)の5種類のレポートを自動で取り込み、保留が長引くと Webhook(Discord 等)で通知
@@ -28,7 +29,38 @@
 ## 必要なもの
 
 - Python 3.11 以上、`requests`
-- セラーセントラルで登録した SP-API プライベートアプリ(ロール:Finance and Accounting、在庫台帳には Amazon Fulfillment)
+- API モードのみ:セラーセントラルで登録した SP-API プライベートアプリ(大口出品・プライマリーアカウントが必要。ロール:Finance and Accounting、在庫台帳には Amazon Fulfillment)
+
+## CSV モード(SP-API 登録不要)
+
+```bash
+pip install .
+
+# セラーセントラルからダウンロードしたファイルを読み込む(種類はヘッダーから自動判定)
+python -B -m jp_spapi_finance.cli import-csv 日付範囲レポート.csv 補てんレポート.csv 返品レポート.csv
+
+# 月別の集計を表示
+python -B -m jp_spapi_finance.cli summary --output summary.json
+```
+
+対応しているファイル(日本語・英語ヘッダーどちらも可):
+
+| 種類 | セラーセントラルでの場所の目安 | 自動判定 |
+|---|---|---|
+| `statement` | ペイメント → レポートリポジトリ → 日付範囲レポート(トランザクション) | ○ |
+| `reimbursements` | レポート → フルフィルメント → 補てん | ○ |
+| `returns` | レポート → フルフィルメント → 返品 | ○ |
+| `removals` | レポート → フルフィルメント → 返送/所有権の放棄依頼の詳細 | ○ |
+| `removal_shipments` / `ledger` / `orders` / `settlement` | 英語版ヘッダー | ○ |
+
+- メニュー名・場所はセラーセントラルの変更で変わることがあります。
+- 判定できないときは `--kind` で指定してください。
+- 期間はファイル内の日付(日本時間)から自動で決めます。指定したいときは `--start` と `--end` を両方付けます。
+- 同じファイルを2回読み込んでも二重登録されません。期間が重なる複数ファイルも、同じ行は1回だけ数えます。
+- 読めない金額があった月は、その合計を 0 ではなく `null` にします。
+- 日付範囲レポートには購入者の市町村・郵便番号が含まれます。データは手元の `.spapi_finance/` にだけ保存され、外部には送りません。
+
+## API モード
 
 ## 使い方
 
@@ -80,6 +112,7 @@ python -B -m unittest discover -v
 A small, defensive toolkit for Japanese Amazon sellers who want their **actual** money movements — not estimates — out of SP-API and into a local SQLite database they can audit.
 
 **Features**
+- **CSV mode — no SP-API registration needed**: import reports downloaded by hand from Seller Central (payments date-range transactions, reimbursements, returns, removals; Japanese or English headers, auto-detected) and get monthly totals. No network calls: `import-csv FILE...`, then `summary`
 - Fetch Finances API v2024-06-19 transactions by period or order ID, with full pagination checkpoints
 - Create / poll / download / import FBA reports (orders, returns, reimbursements, removal orders & shipments, inventory ledger); Japanese CSV and English TSV headers supported
 - Read-only reconciliation that keeps reports as corroborating evidence and never double-counts them into totals
@@ -95,4 +128,4 @@ A small, defensive toolkit for Japanese Amazon sellers who want their **actual**
 - LWA tokens and presigned URLs live only in memory
 - Japan (FE endpoint) only
 
-Requires Python ≥ 3.11 and `requests`. Licensed under MIT. Not affiliated with Amazon.
+Requires Python ≥ 3.11 and `requests`. API mode additionally needs your own SP-API private app (Professional selling account). Licensed under MIT. Not affiliated with Amazon.

@@ -1,4 +1,7 @@
-"""Run with python -B -m jp_spapi_finance.cli. Default is offline dry-run."""
+"""Run with python -B -m jp_spapi_finance.cli. Default is offline dry-run.
+
+import-csv / summary work without SP-API registration: they read reports
+downloaded by hand from Seller Central and make no network calls."""
 import argparse
 import json
 from pathlib import Path
@@ -6,15 +9,35 @@ from .core import TARGET,REPORTS,finances_plan,report_plan,now,reconcile,initial
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('command',choices=['plan','probe','fetch-finances','fetch-report','reconcile'])
-    p.add_argument('--start',default='2026-10-31T15:00:00+00:00')
-    p.add_argument('--end',default='2026-11-07T15:00:00+00:00')
-    p.add_argument('--order-id');p.add_argument('--kind',choices=list(REPORTS),default='orders')
+    p.add_argument('command',choices=['plan','probe','fetch-finances','fetch-report','reconcile','import-csv','summary'])
+    p.add_argument('files',nargs='*',type=Path,help='CSV/TSV files for import-csv')
+    p.add_argument('--start')
+    p.add_argument('--end')
+    p.add_argument('--order-id');p.add_argument('--kind',help='report kind; import-csv detects it from the header when omitted')
     p.add_argument('--max-calls',type=int,default=12);p.add_argument('--max-pages',type=int,default=8)
     p.add_argument('--live',action='store_true');p.add_argument('--output',type=Path)
     a=p.parse_args();root=Path.cwd().resolve()
     from .config import db_path as _db_path
     db_path=_db_path(root)
+    if a.command in ('import-csv','summary'):
+        from . import offline
+        if a.kind and a.kind not in offline.KINDS:p.error('--kind must be one of '+', '.join(offline.KINDS))
+        if a.command=='import-csv' and not a.files:p.error('import-csv needs at least one file')
+        if bool(a.start)!=bool(a.end):p.error('--start and --end go together')
+        db_path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        db=offline.connect(db_path)
+        try:
+            if a.command=='import-csv':
+                out={'mode':'OFFLINE_IMPORT','network_calls':0,'imported':[]}
+                for f in a.files:
+                    try:out['imported'].append(offline.import_file(db,f,kind=a.kind,start=a.start,end=a.end))
+                    except (ValueError,OSError) as e:out['imported'].append({'file':str(f),'error':str(e)})
+            else:out=offline.summary(db)
+        finally:db.close()
+        emit(out,a.output);return
+    a.start=a.start or '2026-10-31T15:00:00+00:00';a.end=a.end or '2026-11-07T15:00:00+00:00'
+    if a.kind and a.kind not in REPORTS:p.error('--kind must be one of '+', '.join(REPORTS))
+    a.kind=a.kind or 'orders'
     if a.command=='plan' or (a.command!='reconcile' and not a.live):
         out={'mode':'DRY_RUN','network_calls':0,'db_writes':0,'target':TARGET,
              'finances':finances_plan(a.start,a.end,order_id=a.order_id),
@@ -58,8 +81,11 @@ def main():
             finally:
                 out.update(network_calls=c.calls,lwa_calls=c.auth_calls,download_calls=c.download_calls)
                 c.close()
-    if a.output:
-        a.output.parent.mkdir(parents=True,exist_ok=True)
-        a.output.write_text(json.dumps(out,ensure_ascii=False,indent=2))
+    emit(out,a.output)
+
+def emit(out,output):
+    if output:
+        output.parent.mkdir(parents=True,exist_ok=True)
+        output.write_text(json.dumps(out,ensure_ascii=False,indent=2))
     print(json.dumps(out,ensure_ascii=False,indent=2))
 if __name__=='__main__':main()
