@@ -19,8 +19,10 @@ JST = timezone(timedelta(hours=9))
 
 # Required header columns per kind. Japanese and English variants are both
 # accepted; a file must match exactly one kind or be given an explicit --kind.
+TRANSACTION_VIEW = {'日付', 'トランザクションステータス', 'トランザクションの種類', '注文番号', '合計 (JPY)'}
 SIGNATURES = {
     'statement': [external_statements.REQUIRED],
+    'transactions': [TRANSACTION_VIEW],
     'reimbursements': [{'承認日', '返金 ID'}, {'approval-date', 'reimbursement-id'}],
     'returns': [{'返品日', '注文番号'}, {'return-date', 'order-id', 'detailed-disposition'}],
     'removals': [{'依頼日', '依頼番号'}, {'request-date', 'order-id', 'removal-fee'}],
@@ -33,7 +35,14 @@ KINDS = list(SIGNATURES)
 # Column holding the business date of each row, after core's header aliases.
 DATE_COLUMN = {'reimbursements': 'approval-date', 'returns': 'return-date', 'removals': 'request-date',
                'removal_shipments': 'shipment-date', 'ledger': 'Date', 'orders': 'purchase-date',
-               'settlement': 'posted-date', 'statement': '日付/時間'}
+               'settlement': 'posted-date', 'statement': '日付/時間', 'transactions': '日付'}
+# Money columns of the payments "transaction view" download (ペイメント → トランザクション).
+TRANSACTION_MONEY = ['商品価格合計', 'プロモーション割引合計', 'Amazon手数料', 'その他', '合計 (JPY)']
+OFFLINE_SCHEMA = '''CREATE TABLE IF NOT EXISTS offline_documents (
+ document_key TEXT PRIMARY KEY, kind TEXT NOT NULL, source_name TEXT NOT NULL,
+ original_sha256 TEXT NOT NULL, original_bytes BLOB NOT NULL, observed_at TEXT NOT NULL,
+ period_start TEXT NOT NULL, period_end TEXT NOT NULL, row_count INTEGER NOT NULL,
+ columns_json TEXT NOT NULL, rows_json TEXT NOT NULL, UNIQUE(kind, original_sha256))'''
 # Money columns of the payments date-range report that are summed when present.
 STATEMENT_MONEY = ['商品売上', '商品の売上税', '配送料', '配送料の税金', 'ギフト包装手数料',
                    'ギフト包装クレジットの税金', 'Amazonポイントの費用', 'プロモーション割引額',
@@ -103,6 +112,8 @@ def import_file(db, path, *, kind=None, start=None, end=None):
     if kind not in SIGNATURES:
         raise ValueError('Unknown kind')
     text = decode_document(content)
+    if kind == 'transactions':
+        return _import_transactions(db, path, content, text, start, end)
     if kind == 'statement':
         _, _, rows = external_statements.parse_csv(content)
         days = [parse_day(r['raw_fields'].get(DATE_COLUMN[kind])) for r in rows]
@@ -123,6 +134,49 @@ def import_file(db, path, *, kind=None, start=None, end=None):
                            report_type=report_type, start=start, end=end)
     return {'file': path.name, 'kind': kind, 'rows': result['rows'], 'reused': result['reused'],
             'period': [start, end], 'network_calls': 0}
+
+
+def _import_transactions(db, path, content, text, start, end):
+    raw = list(csv.reader(io.StringIO(text)))
+    header_index = next((i for i, r in enumerate(raw) if TRANSACTION_VIEW.issubset({c.strip() for c in r})), None)
+    if header_index is None:
+        raise ValueError('Unknown transaction view schema')
+    columns = [c.strip() for c in raw[header_index]]
+    if len(columns) != len(set(columns)):
+        raise ValueError('Duplicate columns')
+    rows = []
+    for row in raw[header_index + 1:]:
+        if not row:
+            continue
+        if len(row) != len(columns):
+            raise ValueError('Row width mismatch')
+        rows.append(dict(zip(columns, row)))
+    if not (start and end):
+        start, end = _period([d for d in (parse_day(r.get('日付')) for r in rows) if d])
+    file_hash = hashlib.sha256(content).hexdigest()
+    key = 'transactions:' + file_hash
+    with db:
+        db.execute(OFFLINE_SCHEMA)
+        reused = bool(db.execute('SELECT 1 FROM offline_documents WHERE document_key=?', (key,)).fetchone())
+        if not reused:
+            db.execute('INSERT INTO offline_documents VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                       (key, 'transactions', path.name, file_hash, content, datetime.now(timezone.utc).isoformat(),
+                        start, end, len(rows), json.dumps(columns, ensure_ascii=False),
+                        json.dumps(rows, ensure_ascii=False)))
+    return {'file': path.name, 'kind': 'transactions', 'rows': len(rows), 'reused': reused,
+            'period': [start, end], 'network_calls': 0}
+
+
+def _group(out_month, fields, *, type_key, status_key, money):
+    group = out_month.setdefault(fields.get(type_key) or '(blank)', {'rows': 0})
+    group['rows'] += 1
+    status = fields.get(status_key)
+    if status:
+        group.setdefault('statuses', {})
+        group['statuses'][status] = group['statuses'].get(status, 0) + 1
+    for column in money:
+        if column in fields:
+            _add(group, column, amount(fields[column]))
 
 
 def _add(bucket, key, value):
@@ -156,12 +210,23 @@ def _unique(rows_by_document):
 
 
 def summary(db):
-    out = {'statement_by_month': {}, 'reimbursements_by_month': {}, 'returns_by_month': {},
+    out = {'transactions_by_month': {}, 'statement_by_month': {}, 'reimbursements_by_month': {}, 'returns_by_month': {},
            'removal_fees_by_month': {}, 'unparsed_rows': 0,
            'notes': ['Amounts are summed as printed in the files; unknown values make that total null.',
                      'Rows repeated across overlapping downloads are counted once.',
                      'Returns are item movements, not proof that a refund was paid.',
                      'Not accounting or tax advice.']}
+    has_offline = db.execute("SELECT 1 FROM sqlite_master WHERE name='offline_documents'").fetchone()
+    if has_offline:
+        docs = [json.loads(d['rows_json']) for d in
+                db.execute("SELECT rows_json FROM offline_documents WHERE kind='transactions'")]
+        for fields in _unique(docs):
+            day = parse_day(fields.get('日付'))
+            if not day:
+                out['unparsed_rows'] += 1
+                continue
+            _group(out['transactions_by_month'].setdefault(day.strftime('%Y-%m'), {}), fields,
+                   type_key='トランザクションの種類', status_key='トランザクションステータス', money=TRANSACTION_MONEY)
     has_statements = db.execute(
         "SELECT 1 FROM sqlite_master WHERE name='amazon_finance_external_statements'").fetchone()
     if has_statements:
@@ -172,16 +237,8 @@ def summary(db):
             if not day:
                 out['unparsed_rows'] += 1
                 continue
-            month = out['statement_by_month'].setdefault(day.strftime('%Y-%m'), {})
-            group = month.setdefault(fields.get('トランザクションの種類') or '(blank)', {'rows': 0})
-            group['rows'] += 1
-            status = fields.get('トランザクションのステータス')
-            if status:
-                group.setdefault('statuses', {})
-                group['statuses'][status] = group['statuses'].get(status, 0) + 1
-            for column in STATEMENT_MONEY:
-                if column in fields:
-                    _add(group, column, amount(fields[column]))
+            _group(out['statement_by_month'].setdefault(day.strftime('%Y-%m'), {}), fields,
+                   type_key='トランザクションの種類', status_key='トランザクションのステータス', money=STATEMENT_MONEY)
     by_type = {}
     for r in db.execute('SELECT report_id, report_type, payload FROM amazon_finance_report_rows'):
         payload = json.loads(r['payload'])

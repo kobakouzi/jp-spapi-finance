@@ -37,7 +37,7 @@
 pip install .
 
 # セラーセントラルからダウンロードしたファイルを読み込む(種類はヘッダーから自動判定)
-python -B -m jp_spapi_finance.cli import-csv 日付範囲レポート.csv 補てんレポート.csv 返品レポート.csv
+python -B -m jp_spapi_finance.cli import-csv トランザクション.csv 補てんレポート.csv 返品レポート.csv
 
 # 月別の集計を表示
 python -B -m jp_spapi_finance.cli summary --output summary.json
@@ -47,7 +47,8 @@ python -B -m jp_spapi_finance.cli summary --output summary.json
 
 | 種類 | セラーセントラルでの場所の目安 | 自動判定 |
 |---|---|---|
-| `statement` | ペイメント → レポートリポジトリ → 日付範囲レポート(トランザクション) | ○ |
+| `transactions` | ペイメント → トランザクション → ダウンロード(CSV) | ○ |
+| `statement` | ペイメント → レポートリポジトリ → 日付範囲レポート | ○ |
 | `reimbursements` | レポート → フルフィルメント → 補てん | ○ |
 | `returns` | レポート → フルフィルメント → 返品 | ○ |
 | `removals` | レポート → フルフィルメント → 返送/所有権の放棄依頼の詳細 | ○ |
@@ -58,7 +59,7 @@ python -B -m jp_spapi_finance.cli summary --output summary.json
 - 期間はファイル内の日付(日本時間)から自動で決めます。指定したいときは `--start` と `--end` を両方付けます。
 - 同じファイルを2回読み込んでも二重登録されません。期間が重なる複数ファイルも、同じ行は1回だけ数えます。
 - 読めない金額があった月は、その合計を 0 ではなく `null` にします。
-- 日付範囲レポートには購入者の市町村・郵便番号が含まれます。データは手元の `.spapi_finance/` にだけ保存され、外部には送りません。
+- 日付範囲レポートには購入者の市町村・郵便番号が含まれることがあります。データは手元の `.spapi_finance/` にだけ保存され、外部には送りません。
 
 ## API モード
 
@@ -112,7 +113,7 @@ python -B -m unittest discover -v
 A small, defensive toolkit for Japanese Amazon sellers who want their **actual** money movements — not estimates — out of SP-API and into a local SQLite database they can audit.
 
 **Features**
-- **CSV mode — no SP-API registration needed**: import reports downloaded by hand from Seller Central (payments date-range transactions, reimbursements, returns, removals; Japanese or English headers, auto-detected) and get monthly totals. No network calls: `import-csv FILE...`, then `summary`
+- **CSV mode — no SP-API registration needed**: import reports downloaded by hand from Seller Central (payments transaction view and date-range reports, reimbursements, returns, removals; Japanese or English headers, auto-detected) and get monthly totals. No network calls: `import-csv FILE...`, then `summary`
 - Fetch Finances API v2024-06-19 transactions by period or order ID, with full pagination checkpoints
 - Create / poll / download / import FBA reports (orders, returns, reimbursements, removal orders & shipments, inventory ledger); Japanese CSV and English TSV headers supported
 - Read-only reconciliation that keeps reports as corroborating evidence and never double-counts them into totals

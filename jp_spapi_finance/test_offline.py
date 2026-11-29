@@ -28,6 +28,12 @@ RETURNS = ('返品日,注文番号,出品者SKU,ASIN,FNSKU,商品名,数量,FC,�
            'UNWANTED_ITEM,Unit returned to inventory,LPN0000,\n').encode()
 
 
+TX_HEADER = '"日付","トランザクションステータス","トランザクションの種類","注文番号","商品の詳細","商品価格合計","プロモーション割引合計","Amazon手数料","その他","合計 (JPY)"\n'
+TX_ORDER = '"2026/11/02","支払い実行済み","注文に対する支払い","111-0000000-0000003","サンプル商品...","10000","0","-1000","1000","10000"\n'
+TX_HELD = '"2026/11/03","留保中","注文に対する支払い","111-0000000-0000004","サンプル商品...","5000","-100","-500","600","5000"\n'
+TX_FEE = '"2026/11/03","支払い実行済み","サービス料金","RMVEXAMPLE1","FBA在庫の返送手数料:","0","0","-269","0","-269"\n'
+
+
 class OfflineTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -92,6 +98,18 @@ class OfflineTests(unittest.TestCase):
     def test_period_inferred_in_jst(self):
         r = offline.import_file(self.db, self.write('a.csv', statement(ORDER_OCT, ORDER_NOV)))
         self.assertEqual(r['period'], ['2026-10-03T00:00:00+09:00', '2026-11-03T00:00:00+09:00'])
+
+    def test_transaction_view_download(self):
+        data = (TX_HEADER + TX_ORDER + TX_HELD + TX_FEE + TX_FEE).encode('utf-8')
+        self.assertEqual(offline.detect(data), 'transactions')
+        r = offline.import_file(self.db, self.write('tx.csv', data))
+        self.assertEqual((r['rows'], r['period']), (4, ['2026-11-02T00:00:00+09:00', '2026-11-04T00:00:00+09:00']))
+        month = offline.summary(self.db)['transactions_by_month']['2026-11']
+        self.assertEqual(month['注文に対する支払い']['合計 (JPY)'], '15000')
+        self.assertEqual(month['注文に対する支払い']['statuses'], {'支払い実行済み': 1, '留保中': 1})
+        # Two identical fee lines in one file are both real and both counted.
+        self.assertEqual((month['サービス料金']['rows'], month['サービス料金']['合計 (JPY)']), (2, '-538'))
+        self.assertTrue(offline.import_file(self.db, self.write('tx.csv', data))['reused'])
 
     def test_amount_parser(self):
         self.assertEqual(str(offline.amount('"-1,234"'.strip('"'))), '-1234')
