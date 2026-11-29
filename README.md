@@ -8,6 +8,8 @@
 ## できること
 
 > **プログラミング不要の Web 版**:https://kobakouzi.github.io/jp-spapi-finance/ を開いて CSV を入れるだけ。ファイルはブラウザの外に送信されません(ページ自体が外部通信を禁止しています)。
+>
+> **関連ツール**:利益計算・原価CSV一括作成・FBA補填のこつ・返品文面ジェネレーター・Chrome拡張は [jp-sedori-tools](https://github.com/kobakouzi/jp-sedori-tools)(Web版:https://kobakouzi.github.io/jp-sedori-tools/)にまとめています。
 
 - **SP-API 登録なしでも使える CSV モード**:セラーセントラルから手でダウンロードしたレポート(ペイメントの日付範囲レポート、補てん、返品、返送など)を読み込み、月別に集計。通信は一切なし
 - **API モード**:**Finances API v2024-06-19** の取引(売上・手数料・返金・補てん)を期間または注文番号で取得し、SQLite に保存
@@ -113,6 +115,8 @@ python -B -m unittest discover -v
 ## English
 
 A small, defensive toolkit for Japanese Amazon sellers who want their **actual** money movements — not estimates — out of SP-API and into a local SQLite database they can audit.
+
+Related: [jp-sedori-tools](https://github.com/kobakouzi/jp-sedori-tools) — browser-only companion tools (profit calculator, bulk cost CSV builder, FBA reimbursement guide, return/claim message templates, Chrome extension).
 
 **Features**
 - **CSV mode — no SP-API registration needed**: import reports downloaded by hand from Seller Central (payments transaction view and date-range reports, reimbursements, returns, removals; Japanese or English headers, auto-detected) and get monthly totals. No network calls: `import-csv FILE...`, then `summary`
